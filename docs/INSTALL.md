@@ -1,47 +1,40 @@
-# Installation Guide
+# Installation Guide — Focus gram
 
-## Option 1: Download a prebuilt APK
+Focus gram is built locally from your own legitimate Instagram APK (proprietary Instagram binaries are never bundled). See [Build from source](BUILD_FROM_SOURCE.md) to produce an APK.
 
-Go to the latest GitHub Release and download one of the APK files.
+## Package Identities
 
-### Classic APK
+| Build | Package ID | Label | Purpose |
+| --- | --- | --- | --- |
+| **Focus gram Dev** (`-Dev`) | `com.instagram.android.focusgram.dev` | `Focus gram Dev` | Testing with a dedicated test account alongside other installs |
+| **Focus gram** (`-Clone`) | `com.instagram.android.focusgram` | `Focus gram` | Side-by-side daily-driver install alongside stock Instagram |
 
-Use this if you want FeurStagram to replace your current Instagram app.
+Both packages stay isolated from official `com.instagram.android`.
 
-### Clone APK
+## Recommended Installation Flow
 
-Use this if you want FeurStagram to be installed alongside the official Instagram app.
+1. Build with `-ExcludeInstallPermission` and your persistent signing keystore (kept outside Git).
+2. Connect your phone with USB debugging enabled and install in place:
+   ```powershell
+   adb install -r focusgram-dev.apk
+   ```
+3. Launch **Focus gram Dev** and sign in with a **dedicated test account** during testing.
+4. Open Focus gram settings:
+   - Tap the **Focus gram icon** in your own **Profile** header (next to the menu button), **or**
+   - **Long-press the first visible icon** on the bottom navigation bar (with Home hidden by default, this is typically Search).
+5. Review settings under `Content`:
+   - **Blocked surfaces**
+   - **Intention Gate**
+   - **Alternatives**
+   - **Unlock timer**
+   - **Focus schedules**
 
-## Option 2: Build it yourself
+## Updates
 
-If you prefer not to trust a prebuilt APK, follow the [build-from-source guide](BUILD_FROM_SOURCE.md).
-
-## Recommended installation flow
-
-1. Choose classic APK or clone APK.
-2. Download the APK from the official GitHub Releases page.
-3. Check the release notes for the supported Instagram version.
-4. Install the APK on your Android device.
-5. Log in through Instagram as usual.
-6. Tap the FeurStagram icon at the top of your profile, next to the menu to open FeurStagram settings (long-pressing the Home tab works too).
-7. Report issues on GitHub if something does not work.
+Focus gram disables the upstream in-app auto-updater (`UPDATES_ENABLED = false`) and omits `REQUEST_INSTALL_PACKAGES`. To update, rebuild using the **same signing key** and run `adb install -r <apk>` so your settings and session persist.
 
 ## Troubleshooting
 
-### Android blocks the installation
-
-Enable installation from unknown sources for your browser or file manager.
-
-### The app does not install
-
-Check whether you are installing the classic APK over an incompatible Instagram version.
-
-If you want to keep official Instagram installed, use the clone APK instead.
-
-### A feature is broken
-
-Check the latest issues and releases. Instagram updates may break patches.
-
-### You lose app data after reinstalling
-
-For builds you sign yourself, Android treats a different signing key as a different trusted installer. Reinstall with the same keystore to preserve existing app data, or uninstall the previous build first.
+- **Signature mismatch / data loss:** Android refuses in-place updates signed with a different key. Always reuse your backed-up persistent keystore.
+- **Broken patch or missing Profile button:** Future Instagram versions may shift obfuscated fingerprints or view IDs. Check `build/patch-report-dev.json` and use the bottom-bar long-press fallback to open settings.
+- **Using a modified client:** Unofficial modified APKs are not endorsed by Meta/Instagram and may violate Instagram's Terms of Service. Use at your own risk.

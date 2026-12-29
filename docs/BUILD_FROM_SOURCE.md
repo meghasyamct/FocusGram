@@ -1,69 +1,63 @@
-# Build from source
+# Build from Source — Focus gram
 
-This guide explains how to build FeurStagram yourself. Building from source lets
-you inspect the patches and avoid trusting a prebuilt APK.
+Building from source lets you inspect every patch and sign with your own persistent key. Never bundle or redistribute proprietary Instagram APKs.
 
 ## Requirements
 
-- JDK 21 and the Android SDK (`ANDROID_HOME` set, build-tools installed)
-- A GitHub token with the `read:packages` scope, used to fetch the patcher
-  dependency. If the [GitHub CLI](https://cli.github.com/) is signed in,
-  `build.sh` uses its token on its own. Otherwise export `GITHUB_TOKEN`, or add it
-  to `~/.gradle/gradle.properties`:
+- **JDK 21** (`JAVA_HOME` configured)
+- **Android SDK** (`ANDROID_HOME` set, `platform-tools`, `platforms`, `build-tools`)
+- **Git** and **Python 3** (for desktop JVM tests & patch report summary)
+- **GitHub token (`read:packages`)** to fetch the Morphe registry dependency, placed in `~/.gradle/gradle.properties`:
   ```properties
   gpr.user=<your-github-username>
   gpr.key=<token-with-read:packages>
   ```
-- A supported Instagram APK (arm64-v8a from a trusted source such as APKMirror)
+- **Local CLI tools** under gitignored `tools/`:
+  - `morphe-desktop-*.jar` (patcher CLI)
+  - `APKEditor-*.jar` (if merging split `.apkm`/`.xapk`/`.apks` bundles)
+- **Compatible Instagram APK** (`arm64-v8a`, currently tested against `458.0.0.58.163`) supplied by you from a trusted source.
 
-## Steps
+## Windows Build (Recommended — `scripts/build-win.ps1`)
 
-1. Clone the repository.
-   ```sh
-   git clone https://github.com/jean-voila/FeurStagram.git
-   cd FeurStagram
-   ```
+`scripts/build-win.ps1` handles Windows `.bat`/`.exe` SDK tools, cached APKEditor merges, and `-Xmx3g` memory limits suitable for 8 GB RAM laptops.
 
-2. Build and apply the patches to your Instagram APK.
-   ```sh
-   ./build.sh instagram.apk
-   ```
-   Add `--clone` to install alongside a stock Instagram, and `--install` to push
-   to a connected device:
-   ```sh
-   ./build.sh instagram.apk --clone --install
-   ```
+### Development build (`Focus gram Dev`)
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-win.ps1 custominsta.apkm -Dev -ExcludeInstallPermission -NoDaemon
+```
+- Output: `focusgram-dev.apk`
+- Package ID: `com.instagram.android.focusgram.dev`
+- App label: `Focus gram Dev`
+- Excludes `REQUEST_INSTALL_PACKAGES` (matches disabled in-app updater).
 
-3. Install the signed result (if you did not pass `--install`).
-   ```sh
-   adb install -r feurstagram.apk
-   ```
+### Clone build (`Focus gram`)
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-win.ps1 custominsta.apkm -Clone -ExcludeInstallPermission -NoDaemon
+```
+- Output: `focusgram.apk`
+- Package ID: `com.instagram.android.focusgram` (defaulted explicitly by `build-win.ps1`; override with `-PackageName` / `-AppName` if desired)
+- App label: `Focus gram`
 
-## Development on a phone
+Add `-Install` to run `adb install -r` automatically after signing. Never pass `-DebugBridge` for daily-driver or release builds.
 
-Build and install **FeurStagram Dev** with `--dev --install`.
+## Persistent Signing Key
 
-```sh
-./build.sh instagram.apk --dev --install
+- Store your keystore **outside Git** (never commit `*.keystore`, `*.jks`, `*.p12`, `*.pfx`, or `*.pass`).
+- `scripts/build-win.ps1` automatically detects `~/.focusgram/focusgram-dev.keystore` + `~/.focusgram/focusgram-dev.pass` (or explicit `FOCUSGRAM_KEYSTORE`, `FOCUSGRAM_KEYSTORE_PASS`, `FOCUSGRAM_KEY_ALIAS`, `FOCUSGRAM_KEY_PASS` env vars).
+- Passwords are handed to `apksigner.bat` via temporary environment variables cleared in `finally`, never on the command line.
+- Keep the same signing key across builds so `adb install -r` updates in place without wiping app data.
+
+## Desktop Verification Tests
+
+Run all pure-Java / JVM test suites before building:
+```powershell
+python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
-`--dev` produces `feurstagram-dev.apk` with the package
-`com.instagram.android.feurstagram.dev` and its own app data and sign-in session.
-Use a dedicated Instagram test account and keep the same signing key across
-builds so `adb install -r` preserves the session. Add `--debug` for the optional
-ADB debug bridge. Update the development app by rebuilding with `--dev`.
+## Linux / macOS Build
 
-## Signing
+Upstream `build.sh` remains available for reference; pass `--clone` (or `--dev`) with explicit package/app-name flags and `-d "Install-packages permission"` to match Focus gram V1.
 
-The bundle is signed during the build. Set `FEURSTAGRAM_KEYSTORE_PASS` (and
-optionally `FEURSTAGRAM_KEY_PASS`) to sign with `feurstagram.keystore`;
-otherwise a throwaway keystore is generated. Do not commit your keystore, and
-keep the same one to reinstall without losing app data.
+## Upstream Attribution
 
-## Notes
-
-- Only use APKs from trusted sources.
-- Patches are fingerprint-based, so a new Instagram version usually only needs a
-  rebuild.
-- If the build fails, check open issues or create a bug report.
-- [How it works](HOW_IT_WORKS.md) describes each patch and the project structure.
+Build tooling is adapted from [FeurStagram](https://github.com/jean-voila/FeurStagram) (GPLv3) and [Morphe](https://morphe.software) (GPLv3). See [NOTICE](../NOTICE) and [LICENSE](../LICENSE).

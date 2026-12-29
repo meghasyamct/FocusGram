@@ -1,53 +1,27 @@
-# Privacy
+# Privacy — Focus gram
 
-FeurStagram is designed to remove distracting and intrusive parts of Instagram.
+Focus gram is a free, local-first fork of [FeurStagram](https://github.com/jean-voila/FeurStagram) (GPLv3). It adds **no** backend, **no** AI API, **no** analytics SDK, and **no** outbound update checks.
 
-## Data collection
+## Data Stored Locally by Focus gram
 
-FeurStagram itself does not collect analytics, credentials, personal data, or usage data.
+All Focus gram state lives locally on the device in `SharedPreferences` (`feurstagram_prefs`, retained for upgrade compatibility):
 
-The GitHub Pages site does not load third-party analytics scripts.
+- Feature toggles (`block_*`, `nav_show_*`, `landing_page`, `ghost_*`, `block_telemetry`, `grayscale`, `force_sdr`, `hide_toasts`)
+- Intention Gate config & memory (`intention_gate_enabled`, `intention_memory_min`, `intention_pause_sec`, enum choice `intention_last_choice`, expiry timestamp `intention_valid_until`)
+- Unlock timer & session warning state (`timer_*`, stable `timer_session_id`, last warned `(sessionId, thresholdMs)`, bound intention enum)
+- Focus schedules (up to 10 sanitized rules: ID, enabled flag, start/end minutes, day bitmask, label ≤ 40 chars)
+- Alternatives preferences (selected interest tags, optional goal reminder ≤ 80 chars, up to 50 custom activities ≤ 80 chars each, `lastAlternativeId`)
+- Two local aggregate counters only (`stats_gate_shown`, `stats_alt_chosen`) — resettable from settings, zero timestamps or free-text history
 
-## Credentials
+## Network Behavior
 
-FeurStagram does not collect, store, proxy, or transmit Instagram usernames, passwords, or session tokens.
+- **No Focus gram server traffic:** Focus gram makes zero background requests. The upstream auto-updater is disabled (`UPDATES_ENABLED = false`, URLs cleared), and the upstream `@feurapps` promo dialog is suppressed with its URL cleared.
+- **One optional user-clicked link:** **About & Licenses → View upstream FeurStagram on GitHub** opens the upstream repository in your browser only if you explicitly tap it.
+- **Inherited Instagram transport:** Login, messaging, uploads, stories, and content fetching still use Instagram's official servers directly (Focus gram does not proxy or intercept credentials).
+- **Inherited content/telemetry filtering:** Successful blocked-surface responses are filtered locally after reception; with **Block telemetry** enabled (Settings → Privacy, default on), Instagram analytics uploads are cancelled on-device without affecting sign-in, security checks, uploads, or messages. Ghost mode toggles remain off by default.
 
-Authentication is handled by Instagram inside the app.
+## Recommendations
 
-## Network behavior
-
-Content requests (feed, discovery, Reels, stories) keep Instagram's native
-transport. The content switches filter successful delivery responses locally, after
-reception, so blocked lists do not reach the interface. HTTP errors and security
-notices retain Instagram's handling.
-
-**Telemetry is blocked by default.** With *Block telemetry* on (Settings → Privacy),
-the requests that upload Instagram's usage analytics are cancelled before they leave
-the phone: client event batches (`/pigeon_nest`, `/logging_client_events`), the
-experiment-exposure log, activity-feed impression logs and Meta's ad-measurement
-pixel in the in-app browser. Sign-in, two-factor, integrity and security checks,
-configuration, uploads and messages are never cancelled. Read receipts, the typing
-indicator and story views are separate ghost-mode options (Settings → Privacy, all
-off by default): when on, Instagram's "mark thread seen" mutation is not queued, the
-composer no longer reports typing, and the request that reports watched stories is
-cancelled on the phone. The switch can be turned
-off at any time, including under the permanent lock, which restores Instagram's own
-telemetry.
-
-Hidden content still consumes API data; CDN assets for removed media are not fetched
-just to simulate viewing them. No synthetic views, interactions or periodic traffic
-are generated. The optional Following-only feed still changes the pagination header
-when the feed is visible.
-
-FeurStagram's own code does not collect these data or route requests through a proxy.
-See the README for the selected paths and filtering behavior. This behavior does not
-guarantee that Instagram will accept a modified client or prevent account
-restrictions.
-
-## Third parties
-
-FeurStagram is not affiliated with Instagram, Meta, Facebook, or any third party.
-
-## Recommendation
-
-If you do not want to trust a prebuilt APK, build FeurStagram yourself from source.
+- Inspect the source code and build Focus gram locally from your own legitimate Instagram APK.
+- Focus gram is not affiliated with Meta, Instagram, Facebook, FeurStagram, Morphe, or Piko.
+- Using a modified client does not guarantee acceptance by Instagram or prevent account restrictions.
