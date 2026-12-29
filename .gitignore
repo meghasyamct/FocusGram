@@ -11,6 +11,9 @@ tools/
 # Local signing material
 *.keystore
 *.jks
+*.p12
+*.pfx
+*.pass
 
 # Gradle / build
 .gradle/

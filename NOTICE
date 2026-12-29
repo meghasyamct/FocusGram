@@ -1,5 +1,13 @@
-FeurStagram
-===========
+Focus gram (Modified Fork of FeurStagram)
+=========================================
+
+Modified by Focus gram contributors (2026) under the GNU General Public License v3.0.
+Changes include: Focus gram branding, Intentional Mode defaults, upstream auto-updater
+removal, fix for DM shared-post deserialisation, and intentional-use features.
+Not affiliated with or endorsed by Instagram, Meta, FeurStagram, Morphe, or Piko.
+
+Upstream Notices (FeurStagram)
+==============================
 
 Copyright (C) FeurStagram contributors.
 
