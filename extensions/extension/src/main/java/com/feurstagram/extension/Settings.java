@@ -223,7 +223,7 @@ public final class Settings {
         android.util.Log.w("FeurStagram", "settings could not open", cause);
         Context target = context != null ? context : Config.getAppContext();
         if (target != null) {
-            Toast.makeText(target.getApplicationContext(), "Feurstagram settings unavailable here",
+            Toast.makeText(target.getApplicationContext(), "Focus gram settings unavailable here",
                     Toast.LENGTH_LONG).show();
         }
     }
@@ -539,7 +539,7 @@ public final class Settings {
         void showOverview(boolean animate) {
             dialog.onBack = null;
             back.setVisibility(View.GONE);
-            title.setText("Feurstagram");
+            title.setText("Focus gram");
             subtitle.setText(hardcore
                     ? "Permanent lock is on. You can tighten blocks but not loosen them. "
                             + "Reinstall to fully unlock."
@@ -696,8 +696,14 @@ public final class Settings {
         addSectionRow(context, content, "eye_off", "Blocked surfaces",
                 hidden + " of " + SURFACE_KEYS.length + " hidden",
                 () -> pages.open("Blocked surfaces", "Hide parts of Instagram.", Settings::buildSurfaces));
+        addSectionRow(context, content, "shield", "Intention Gate", IntentionGate.summary(),
+                () -> pages.open("Intention Gate", "Pause and name why before unlocking.", IntentionGate::buildSettings));
+        addSectionRow(context, content, "star", "Alternatives", AlternativesCard.summary(),
+                () -> pages.open("Alternatives", "Short offline ideas when bored or scrolling.", AlternativesCard::buildSettings));
         addSectionRow(context, content, "timer", "Unlock timer", TimerSettings.summary(),
                 () -> pages.open("Unlock timer", "Time to use blocked surfaces again.", TimerSettings::build));
+        addSectionRow(context, content, "clock", "Focus schedules", ScheduleSettings.summary(),
+                () -> pages.open("Focus schedules", "Quiet hours when unlocking is disabled.", ScheduleSettings::build));
         addSectionRow(context, content, "layout", "Navigation bar", navSummary(context),
                 () -> pages.open("Navigation bar", "Choose the icons on the bottom bar.", Settings::buildNav));
         addSectionRow(context, content, "home", "Feed",
@@ -715,11 +721,11 @@ public final class Settings {
         addSectionRow(context, app, "moon", "Display and popups", displaySummary(),
                 () -> pages.open("Display and popups", "How Instagram looks and talks to you.",
                         Settings::buildDisplay));
-        addSectionRow(context, app, "download", "Updates",
-                Config.isAutoUpdateEnabled() ? "Automatic check on" : "Automatic check off",
-                () -> pages.open("Updates", "Keep Feurstagram current.", Settings::buildUpdates));
-        addSectionRow(context, app, "heart", "Support", "Help keep the project going",
-                () -> pages.open("Support", "FeurStagram is free and open source.", Settings::buildSupport));
+        addSectionRow(context, app, "info", "About & Licenses",
+                "Focus gram · GPLv3 · Open source",
+                () -> pages.open("About & Licenses",
+                        "Focus gram is a free, local-first fork of FeurStagram.",
+                        Settings::buildAbout));
         sealGroup(context, app);
     }
 
@@ -761,12 +767,12 @@ public final class Settings {
 
         LinearLayout nav = addSection(context, column, "Icons");
         Runnable refresh = preview::refresh;
-        addRow(context, nav, "Home", "nav_show_home", Config.getBlocked("nav_show_home", true), refresh);
-        addRow(context, nav, "Search", "nav_show_search", Config.getBlocked("nav_show_search", true), refresh);
-        addRow(context, nav, "Reels", "nav_show_reels", Config.getBlocked("nav_show_reels", false), refresh);
-        addRow(context, nav, "Create", "nav_show_create", Config.getBlocked("nav_show_create", true), refresh);
-        addRow(context, nav, "Messages", "nav_show_direct", Config.getBlocked("nav_show_direct", true), refresh);
-        addRow(context, nav, "Profile", "nav_show_profile", Config.getBlocked("nav_show_profile", true), refresh);
+        addRow(context, nav, "Home", "nav_show_home", Config.getBlocked("nav_show_home", Config.navDefault("nav_show_home")), refresh);
+        addRow(context, nav, "Search", "nav_show_search", Config.getBlocked("nav_show_search", Config.navDefault("nav_show_search")), refresh);
+        addRow(context, nav, "Reels", "nav_show_reels", Config.getBlocked("nav_show_reels", Config.navDefault("nav_show_reels")), refresh);
+        addRow(context, nav, "Create", "nav_show_create", Config.getBlocked("nav_show_create", Config.navDefault("nav_show_create")), refresh);
+        addRow(context, nav, "Messages", "nav_show_direct", Config.getBlocked("nav_show_direct", Config.navDefault("nav_show_direct")), refresh);
+        addRow(context, nav, "Profile", "nav_show_profile", Config.getBlocked("nav_show_profile", Config.navDefault("nav_show_profile")), refresh);
         sealGroup(context, nav);
 
         // Instagram drops tabs between versions (451 has no Create tab). A toggle
@@ -839,30 +845,21 @@ public final class Settings {
                 + (ghost == 0 ? "" : ", ghost mode " + ghost + " of 3");
     }
 
-    private static void buildUpdates(Context context, LinearLayout column) {
-        LinearLayout updates = addGroup(context, column);
-        addRow(context, updates, "Automatic update check", "auto_update", Config.isAutoUpdateEnabled());
-        sealGroup(context, updates);
+    private static void buildAbout(Context context, LinearLayout column) {
+        LinearLayout info = addGroup(context, column);
+        makeRow(context, info, "Focus gram (Intentional Instagram)",
+                "Local-first fork · No backend · No telemetry · In-app updater disabled");
+        makeRow(context, info, "License",
+                "GNU General Public License v3.0 (GPLv3)");
+        makeRow(context, info, "Upstream attribution",
+                "Built on FeurStagram (GPLv3), Morphe patcher (GPLv3), and patch ideas from Piko (GPLv3). "
+                        + "Not affiliated with Meta or Instagram.");
+        sealGroup(context, info);
 
-        Button checkUpdate = makeButton(context, "Check for updates", SURFACE_CONTAINER_HIGH, ON_SURFACE, true);
-        checkUpdate.setOnClickListener(v -> UpdateChecker.checkNow(context));
-        column.addView(checkUpdate, stackedButtonParams(context, 12));
-    }
-
-    private static void buildSupport(Context context, LinearLayout column) {
-        Button sponsors = makeButton(context, "Donate on GitHub Sponsors", 0, ON_SURFACE, false);
-        sponsors.setBackground(outlined(context, OUTLINE_VARIANT));
-        sponsors.setOnClickListener(v -> openUrl(context, "https://github.com/sponsors/jean-voila"));
-        column.addView(sponsors, stackedButtonParams(context, 16));
-
-        Button coffee = makeButton(context, "☕  Buy me a coffee", SURFACE_CONTAINER_HIGH, ON_SURFACE, true);
-        coffee.setOnClickListener(v -> openUrl(context, "https://buymeacoffee.com/jean_voila"));
-        column.addView(coffee, stackedButtonParams(context, 10));
-
-        Button star = makeButton(context, "Star FeurStagram on GitHub", 0, ON_SURFACE, false);
-        star.setBackground(outlined(context, OUTLINE_VARIANT));
-        star.setOnClickListener(v -> openUrl(context, "https://github.com/jean-voila/FeurStagram"));
-        column.addView(star, stackedButtonParams(context, 10));
+        Button upstream = makeButton(context, "View upstream FeurStagram on GitHub", 0, ON_SURFACE, false);
+        upstream.setBackground(outlined(context, OUTLINE_VARIANT));
+        upstream.setOnClickListener(v -> openUrl(context, "https://github.com/jean-voila/FeurStagram"));
+        column.addView(upstream, stackedButtonParams(context, 12));
     }
 
     private static String displaySummary() {
@@ -1082,7 +1079,7 @@ public final class Settings {
             return;
         }
         showConfirm(context, "Restart Instagram?",
-                "Feurstagram will clear the cache and restart the app to apply your changes.",
+                "Focus gram will clear the cache and restart the app to apply your changes.",
                 "Restart", PRIMARY, ON_PRIMARY,
                 () -> CacheCleaner.clearAndRestart(context));
     }
@@ -1391,7 +1388,7 @@ public final class Settings {
             return "Messages become the main page, with stories on top. Home is turned off.";
         }
         if (key.equals("nav_show_home")) {
-            return "Show this icon in the navigation bar. These settings open from the Feurstagram icon at the top of your profile, or by long-pressing the first icon.";
+            return "Show this icon in the navigation bar. These settings open from the Focus gram icon at the top of your profile, or by long-pressing the first icon.";
         }
         if (key.startsWith("nav_show_")) return "Show this icon in the navigation bar.";
         return "Hide this surface in Instagram.";

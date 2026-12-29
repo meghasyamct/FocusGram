@@ -29,7 +29,14 @@ public final class Config {
      * snapshot, so a mis-toggle made during the current session can still be
      * undone until Done restarts the app. Null until captureBaseline() runs.
      */
+    /**
+     * Snapshot of lockable settings captured when the settings page opens.
+     * Null until captureBaseline() runs.
+     */
     private static HashMap<String, Boolean> sBaseline;
+    private static int sBaselineMemoryMin = IntentionPolicy.MEMORY_ACTIVE_SESSION;
+    private static int sBaselinePauseSec = 0;
+    private static java.util.List<ScheduleRule> sBaselineSchedules;
 
     private Config() {}
 
@@ -53,34 +60,60 @@ public final class Config {
     }
 
     /** Marks a preference file whose defaults have been settled (see settleDefaults). */
-    private static final String DEFAULTS_KEY = "defaults_version";
+    private static final String DEFAULTS_KEY = PrefsMigration.DEFAULTS_KEY;
 
     private static volatile boolean sDefaultsSettled;
+    private static volatile boolean sMigrationFailed;
+
+    /** True if the most recent migration attempt failed (will retry on next access). */
+    static boolean isMigrationFailed() {
+        return sMigrationFailed;
+    }
 
     /**
-     * New installations start with Reels content allowed and the Reels icon hidden
-     * from the bottom bar ({@code block_reels} and {@code nav_show_reels} both default
-     * to false). Installations from before kept {@code block_reels} implicit at
-     * true, so it is written out for them once and their Reels stay blocked. An empty
-     * preference file is a new installation; the marker key keeps this a one-off.
+     * Versioned, non-destructive migration via {@link PrefsMigration}:
+     * - Genuinely empty file (fresh install) receives explicit Intentional Mode defaults.
+     * - Existing upstream (<=2) and Phase 2 (3) installs preserve saved choices.
+     * Committed synchronously; {@code sDefaultsSettled} is only set after commit succeeds,
+     * so failed attempts stay safely retryable and idempotent within the process.
      */
     private static synchronized void settleDefaults(SharedPreferences prefs) {
         if (sDefaultsSettled) return;
-        sDefaultsSettled = true;
         try {
-            if (prefs.contains(DEFAULTS_KEY)) return;
-            SharedPreferences.Editor edit = prefs.edit();
-            if (!prefs.getAll().isEmpty() && !prefs.contains("block_reels")) {
-                edit.putBoolean("block_reels", true);
+            java.util.Map<String, ?> all = prefs.getAll();
+            java.util.Map<String, Object> writes = PrefsMigration.plan(all);
+            if (writes.isEmpty()) {
+                sMigrationFailed = false;
+                sDefaultsSettled = true;
+                return;
             }
-            edit.putInt(DEFAULTS_KEY, 2).apply();
+            SharedPreferences.Editor edit = prefs.edit();
+            for (java.util.Map.Entry<String, Object> entry : writes.entrySet()) {
+                String k = entry.getKey();
+                Object v = entry.getValue();
+                if (v instanceof Boolean) edit.putBoolean(k, (Boolean) v);
+                else if (v instanceof Integer) edit.putInt(k, (Integer) v);
+                else if (v instanceof Long) edit.putLong(k, (Long) v);
+                else if (v instanceof String) edit.putString(k, (String) v);
+            }
+            if (edit.commit()) {
+                sMigrationFailed = false;
+                sDefaultsSettled = true;
+            } else {
+                sMigrationFailed = true;
+            }
         } catch (Throwable ignored) {
+            sMigrationFailed = true;
         }
     }
 
     public static boolean getBlocked(String key, boolean defaultValue) {
         SharedPreferences prefs = prefs();
-        return prefs == null ? defaultValue : prefs.getBoolean(key, defaultValue);
+        try {
+            return prefs == null ? defaultValue : prefs.getBoolean(key, defaultValue);
+        } catch (ClassCastException e) {
+            return defaultValue;
+        }
     }
 
     /** A surface's stored block, with its default: what the settings show and save. */
@@ -99,7 +132,7 @@ public final class Config {
         String[][] defaults = {
                 {"block_feed", "true"},
                 {"block_explore", "true"},
-                {"block_reels", "false"},
+                {"block_reels", "true"},
                 {"block_friends_lane", "true"},
                 {"block_stories", "false"},
                 {"block_instants", "true"},
@@ -122,9 +155,33 @@ public final class Config {
         }
     }
 
+    static int getInt(String key, int def) {
+        SharedPreferences prefs = prefs();
+        try {
+            return prefs == null ? def : prefs.getInt(key, def);
+        } catch (ClassCastException e) {
+            return def;
+        }
+    }
+
+    static void putInt(String key, int value) {
+        SharedPreferences prefs = prefs();
+        if (prefs != null) prefs.edit().putInt(key, value).apply();
+    }
+
+    static boolean putIntSync(String key, int value) {
+        SharedPreferences prefs = prefs();
+        return prefs != null && prefs.edit().putInt(key, value).commit();
+    }
+
     static void putLong(String key, long value) {
         SharedPreferences prefs = prefs();
         if (prefs != null) prefs.edit().putLong(key, value).apply();
+    }
+
+    static boolean putLongSync(String key, long value) {
+        SharedPreferences prefs = prefs();
+        return prefs != null && prefs.edit().putLong(key, value).commit();
     }
 
     static String getString(String key, String def) {
@@ -141,10 +198,26 @@ public final class Config {
         if (prefs != null) prefs.edit().putString(key, value).apply();
     }
 
+    static boolean putStringSync(String key, String value) {
+        SharedPreferences prefs = prefs();
+        return prefs != null && prefs.edit().putString(key, value).commit();
+    }
+
     /** A plain boolean write, outside the permanent lock's surface rules. */
     static void putBoolean(String key, boolean value) {
         SharedPreferences prefs = prefs();
         if (prefs != null) prefs.edit().putBoolean(key, value).apply();
+    }
+
+    static boolean putBooleanSync(String key, boolean value) {
+        SharedPreferences prefs = prefs();
+        return prefs != null && prefs.edit().putBoolean(key, value).commit();
+    }
+
+    /** Expose a commit-backed Editor for multi-key atomic state transitions before process restart. */
+    static SharedPreferences.Editor edit() {
+        SharedPreferences prefs = prefs();
+        return prefs == null ? null : prefs.edit();
     }
 
     public static void setBlocked(String key, boolean value) {
@@ -175,7 +248,8 @@ public final class Config {
     public static boolean isLockable(String key) {
         if (key == null || UNLOCKED_KEYS.contains(key)) return false;
         return key.startsWith("block_") || key.startsWith("nav_show_")
-                || "limit_following_feed".equals(key);
+                || "limit_following_feed".equals(key)
+                || PrefsMigration.KEY_INTENTION_ENABLED.equals(key);
     }
 
     /**
@@ -203,12 +277,13 @@ public final class Config {
     public static void enableHardcoreMode() {
         SharedPreferences prefs = prefs();
         if (prefs == null) return;
-        prefs.edit().putBoolean("hardcore_mode", true).apply();
+        // Committed synchronously so locking cannot be lost if the app restarts immediately after.
+        prefs.edit().putBoolean("hardcore_mode", true).commit();
     }
 
-    /** Whether to check GitHub for a newer release on launch. On by default. */
+    /** Upstream auto-updates are disabled in Focus gram V1. */
     public static boolean isAutoUpdateEnabled() {
-        return getBlocked("auto_update", true);
+        return false;
     }
 
     /**
@@ -296,7 +371,7 @@ public final class Config {
         if (isQuoicouviewEnabled()) return false; // Messages, always shown, takes over
         // A running unlock session that opens the feed brings its icon back.
         if (Timer.unlocks("block_feed")) return true;
-        if (getBlocked("nav_show_home", true)) return true;
+        if (getBlocked("nav_show_home", navDefault("nav_show_home"))) return true;
         for (String key : NAV_KEYS) {
             if (!"nav_show_home".equals(key) && getBlocked(key, navDefault(key))) return false;
         }
@@ -341,9 +416,9 @@ public final class Config {
             "nav_show_direct", "nav_show_profile",
     };
 
-    /** Only Reels defaults to hidden; see {@link #isReelsTabShown()}. */
+    /** Reels and Home default to hidden in Focus gram Intentional Mode. */
     public static boolean navDefault(String key) {
-        return !"nav_show_reels".equals(key);
+        return !"nav_show_reels".equals(key) && !"nav_show_home".equals(key);
     }
 
     /** Whether the bottom-bar icon for a {@code nav_show_*} key is currently shown. */
@@ -409,10 +484,165 @@ public final class Config {
         baseline.put("block_ads", storedBlocked("block_ads"));
         baseline.put("block_comments", storedBlocked("block_comments"));
         baseline.put("limit_following_feed", isFollowingFeedOnly());
+        baseline.put(PrefsMigration.KEY_INTENTION_ENABLED, isIntentionGateEnabled());
         for (String key : NAV_KEYS) {
             baseline.put(key, getBlocked(key, navDefault(key)));
         }
         sBaseline = baseline;
+        sBaselineMemoryMin = getIntentionMemoryMinutes();
+        sBaselinePauseSec = getIntentionPauseSeconds();
+        sBaselineSchedules = getSchedules();
+    }
+
+    // --- Phase 4.1: Intention Gate, Session Warning, Schedules & Alternatives config ---
+
+    public static boolean isIntentionGateEnabled() {
+        return getBlocked(PrefsMigration.KEY_INTENTION_ENABLED, true);
+    }
+
+    public static boolean setIntentionGateEnabled(boolean enabled) {
+        if (isHardcoreMode() && !enabled && wasHiddenAtBaseline(PrefsMigration.KEY_INTENTION_ENABLED)) {
+            return false;
+        }
+        return putBooleanSync(PrefsMigration.KEY_INTENTION_ENABLED, enabled);
+    }
+
+    public static int getIntentionMemoryMinutes() {
+        return IntentionPolicy.normalizeMemoryMinutes(
+                getInt(PrefsMigration.KEY_INTENTION_MEMORY_MIN, IntentionPolicy.DEFAULT_MEMORY_MIN));
+    }
+
+    public static boolean setIntentionMemoryMinutes(int minutes) {
+        int next = IntentionPolicy.normalizeMemoryMinutes(minutes);
+        if (isHardcoreMode()) {
+            int baseline = sBaseline == null ? getIntentionMemoryMinutes() : sBaselineMemoryMin;
+            if (!IntentionPolicy.isMemoryTighterOrEqual(baseline, next)) return false;
+        }
+        return putIntSync(PrefsMigration.KEY_INTENTION_MEMORY_MIN, next);
+    }
+
+    public static int getIntentionPauseSeconds() {
+        return IntentionPolicy.normalizePauseSeconds(
+                getInt(PrefsMigration.KEY_INTENTION_PAUSE_SEC, IntentionPolicy.DEFAULT_PAUSE_SEC));
+    }
+
+    public static boolean setIntentionPauseSeconds(int seconds) {
+        int next = IntentionPolicy.normalizePauseSeconds(seconds);
+        if (isHardcoreMode()) {
+            int baseline = sBaseline == null ? getIntentionPauseSeconds() : sBaselinePauseSec;
+            if (next < baseline) return false;
+        }
+        return putIntSync(PrefsMigration.KEY_INTENTION_PAUSE_SEC, next);
+    }
+
+    public static String getLastIntentionChoice() {
+        String raw = getString(PrefsMigration.KEY_INTENTION_LAST_CHOICE, null);
+        return IntentionPolicy.isValidChoice(raw) ? raw : null;
+    }
+
+    public static long getIntentionValidUntil() {
+        return Math.max(0L, getLong(PrefsMigration.KEY_INTENTION_VALID_UNTIL, 0L));
+    }
+
+    /** Persist only the enum choice + expiry synchronously (no free text stored). */
+    public static boolean recordIntention(String choice, long nowMs, long sessionRemainingMs) {
+        if (!IntentionPolicy.isValidChoice(choice)) return false;
+        long validUntil = IntentionPolicy.computeValidUntil(nowMs, getIntentionMemoryMinutes(), sessionRemainingMs);
+        SharedPreferences.Editor edit = edit();
+        if (edit == null) return false;
+        edit.putString(PrefsMigration.KEY_INTENTION_LAST_CHOICE, choice);
+        edit.putLong(PrefsMigration.KEY_INTENTION_VALID_UNTIL, validUntil);
+        return edit.commit();
+    }
+
+    public static boolean clearIntentionMemory() {
+        return putLongSync(PrefsMigration.KEY_INTENTION_VALID_UNTIL, 0L);
+    }
+
+    public static boolean isPillMonochromeDots() {
+        return getBlocked(PrefsMigration.KEY_PILL_MONOCHROME_DOTS, false);
+    }
+
+    public static void setPillMonochromeDots(boolean monochrome) {
+        putBoolean(PrefsMigration.KEY_PILL_MONOCHROME_DOTS, monochrome);
+    }
+
+    public static java.util.List<ScheduleRule> getSchedules() {
+        return ScheduleRule.parseList(getString(PrefsMigration.KEY_SCHEDULES, ""));
+    }
+
+    /** Save schedules while honoring Permanent Lock (baseline active schedules cannot be weakened). */
+    public static boolean setSchedules(java.util.List<ScheduleRule> next) {
+        if (isHardcoreMode()) {
+            java.util.List<ScheduleRule> baseline = sBaselineSchedules != null ? sBaselineSchedules : getSchedules();
+            if (!PrefsMigration.schedulesRespectLock(baseline, next)) return false;
+        }
+        return putStringSync(PrefsMigration.KEY_SCHEDULES, ScheduleRule.toStorageString(next));
+    }
+
+    public static boolean isAltSetupDone() {
+        return getBlocked(PrefsMigration.KEY_ALT_SETUP_DONE, false);
+    }
+
+    public static void setAltSetupDone(boolean done) {
+        putBoolean(PrefsMigration.KEY_ALT_SETUP_DONE, done);
+    }
+
+    public static java.util.Set<String> getAltInterests() {
+        return AlternativePicker.parseInterests(getString(PrefsMigration.KEY_ALT_INTERESTS, ""));
+    }
+
+    public static void setAltInterests(java.util.Set<String> interests) {
+        putString(PrefsMigration.KEY_ALT_INTERESTS, AlternativePicker.formatInterests(interests));
+    }
+
+    /** Optional short personal goal reminder (plain text, sanitized, max 80 chars). */
+    public static String getAltGoal() {
+        return ScheduleRule.sanitizeField(getString(PrefsMigration.KEY_ALT_GOAL, ""), AlternativeLibrary.MAX_GOAL_LEN);
+    }
+
+    public static void setAltGoal(String goal) {
+        putString(PrefsMigration.KEY_ALT_GOAL, ScheduleRule.sanitizeField(goal, AlternativeLibrary.MAX_GOAL_LEN));
+    }
+
+    public static java.util.List<AlternativeLibrary.ActivityItem> getCustomAlternatives() {
+        return AlternativeLibrary.parseCustomList(getString(PrefsMigration.KEY_ALT_CUSTOM, ""));
+    }
+
+    public static void setCustomAlternatives(java.util.List<AlternativeLibrary.ActivityItem> items) {
+        putString(PrefsMigration.KEY_ALT_CUSTOM, AlternativeLibrary.toStorageString(items));
+    }
+
+    public static String getLastAlternativeId() {
+        return getString(PrefsMigration.KEY_ALT_LAST_ID, "");
+    }
+
+    public static void setLastAlternativeId(String id) {
+        putString(PrefsMigration.KEY_ALT_LAST_ID, id == null ? "" : ScheduleRule.sanitizeField(id, 24));
+    }
+
+    public static int getGateShownCount() {
+        return Math.max(0, getInt(PrefsMigration.KEY_STATS_GATE_SHOWN, 0));
+    }
+
+    public static int getAltChosenCount() {
+        return Math.max(0, getInt(PrefsMigration.KEY_STATS_ALT_CHOSEN, 0));
+    }
+
+    public static void incrementGateShownCount() {
+        putInt(PrefsMigration.KEY_STATS_GATE_SHOWN, Math.min(Integer.MAX_VALUE - 1, getGateShownCount()) + 1);
+    }
+
+    public static void incrementAltChosenCount() {
+        putIntSync(PrefsMigration.KEY_STATS_ALT_CHOSEN, Math.min(Integer.MAX_VALUE - 1, getAltChosenCount()) + 1);
+    }
+
+    public static boolean resetLocalStats() {
+        SharedPreferences.Editor edit = edit();
+        if (edit == null) return false;
+        edit.putInt(PrefsMigration.KEY_STATS_GATE_SHOWN, 0);
+        edit.putInt(PrefsMigration.KEY_STATS_ALT_CHOSEN, 0);
+        return edit.commit();
     }
 
     /**
@@ -435,6 +665,7 @@ public final class Config {
     private static boolean lockableDefault(String key) {
         if (key == null) return false;
         if (key.startsWith("nav_show_")) return navDefault(key);
+        if (PrefsMigration.KEY_INTENTION_ENABLED.equals(key)) return true;
         return false;
     }
 
@@ -445,11 +676,11 @@ public final class Config {
     public static String getLandingPage() {
         if (isQuoicouviewEnabled()) return "direct";
         SharedPreferences prefs = prefs();
-        String stored = prefs == null ? "home" : prefs.getString("landing_page", "home");
+        String stored = prefs == null ? "direct" : prefs.getString("landing_page", "direct");
         // The stored choice is kept as-is so re-showing the tab restores it, but a
-        // landing page whose tab is hidden right now falls back to "home": the home
-        // feed, or with the Home icon hidden too, the first icon on the bar.
-        return isLandingAvailable(stored) ? stored : "home";
+        // landing page whose tab is hidden right now falls back to "direct" (or the
+        // first visible tab on the bar if Messages is hidden too).
+        return isLandingAvailable(stored) ? stored : (isLandingAvailable("direct") ? "direct" : "home");
     }
 
     public static void setLandingPage(String value) {

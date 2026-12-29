@@ -39,7 +39,8 @@ import android.widget.TextView;
  */
 public final class NewAccountPage {
 
-    private static final String PROFILE_URL = "https://www.instagram.com/feurapps/";
+    // Cleared in Focus gram fork (URL-1): upstream account promo is suppressed.
+    private static final String PROFILE_URL = "";
 
     /**
      * Let the activity finish settling before a window goes on top of it: the tab
@@ -58,15 +59,8 @@ public final class NewAccountPage {
      * per process.
      */
     public static void maybeShow(final Context context, final Runnable then) {
-        if (context == null || checked) return;
-        checked = true;
-        if (Config.isNewAccountPageDone()) {
-            then.run();
-            return;
-        }
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            if (!show(context, then)) then.run();
-        }, SHOW_DELAY_MS);
+        // Suppressed in Focus gram fork: do not prompt users to follow upstream @feurapps.
+        if (then != null) then.run();
     }
 
     /** Build and show the page. Returns false if it could not be put on screen. */
@@ -190,6 +184,7 @@ public final class NewAccountPage {
     }
 
     private static void openProfile(Context context) {
+        if (PROFILE_URL.isEmpty() || context == null) return;
         Uri uri = Uri.parse(PROFILE_URL);
         try {
             Intent intent = new Intent(Intent.ACTION_VIEW, uri);

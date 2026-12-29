@@ -127,6 +127,7 @@ final class TimerPill {
         private final TextView detail;
         private final Button pauseButton;
         private boolean open;
+        private android.app.Dialog warningDialog;
         private ValueAnimator animator;
         private ValueAnimator settle;
         private int topInset;
@@ -154,6 +155,7 @@ final class TimerPill {
                     return;
                 }
                 refresh();
+                maybeShowExpiryWarning();
                 handler.postDelayed(this, 1000L);
             }
         };
@@ -211,7 +213,7 @@ final class TimerPill {
             expanded.setAlpha(0f);
             expanded.setVisibility(GONE);
             TextView title = text(context, 13f, Typeface.DEFAULT);
-            title.setText("FeurStagram unlock");
+            title.setText("Focus gram unlock");
             title.setTextColor(0xFFABABAB);
             title.setOnClickListener(v -> toggle());
             expanded.addView(title);
@@ -261,6 +263,10 @@ final class TimerPill {
         protected void onDetachedFromWindow() {
             handler.removeCallbacks(tick);
             if (animator != null) animator.cancel();
+            if (warningDialog != null && warningDialog.isShowing()) {
+                warningDialog.dismiss();
+                warningDialog = null;
+            }
             super.onDetachedFromWindow();
         }
 
@@ -290,12 +296,73 @@ final class TimerPill {
             boolean running = Timer.RUNNING.equals(Timer.state());
             long left = Timer.remainingMs();
             compactTime.setText(Timer.formatClock(left));
-            ((GradientDrawable) dot.getBackground()).setColor(running ? RUNNING_DOT : PAUSED_DOT);
+            int dotColor = Config.isPillMonochromeDots()
+                    ? (running ? 0xFFFFFFFF : 0xFF8E8E93)
+                    : (running ? RUNNING_DOT : PAUSED_DOT);
+            ((GradientDrawable) dot.getBackground()).setColor(dotColor);
+            if (running && Timer.isInWarningWindow()) {
+                shape.setStroke(Settings.dp(getContext(), 1), 0xB3FFFFFF);
+            } else {
+                shape.setStroke(0, Color.TRANSPARENT);
+            }
             bigTime.setText(Timer.formatClock(left));
-            detail.setText((running ? "Unlocked: " : "Paused: ") + unlockedNames());
+            String activeChoice = Timer.activeIntention();
+            String intentionSuffix = activeChoice == null ? "" : " · " + IntentionPolicy.displayLabel(activeChoice);
+            detail.setText((running ? "Unlocked: " : "Paused: ") + unlockedNames() + intentionSuffix);
             pauseButton.setText(running ? "Pause" : "Resume");
-            island.setContentDescription("FeurStagram unlock, " + Timer.formatLong(left) + " left"
+            island.setContentDescription("Focus gram unlock, " + Timer.formatLong(left) + " left"
                     + (running ? "" : ", paused"));
+        }
+
+        private void maybeShowExpiryWarning() {
+            if (!Timer.shouldShowWarningNow()) return;
+            if (warningDialog != null && warningDialog.isShowing()) return;
+            if (!Activities.hasWindow(activity)) return;
+            if (!Timer.markWarningShown()) return;
+            try {
+                final android.app.Dialog dialog = new android.app.Dialog(activity);
+                dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+                FrameLayout frame = Settings.cardFrame(activity);
+                LinearLayout card = Settings.addCard(activity, frame);
+
+                TextView title = new TextView(activity);
+                title.setText(Timer.formatLong(Timer.remainingMs()) + " left");
+                Settings.titleLarge(title);
+                card.addView(title);
+
+                TextView body = new TextView(activity);
+                body.setText("Your unlock session is about to end. Wrap up intentionally now, or keep going until it closes.");
+                Settings.body(body);
+                body.setPadding(0, Settings.dp(activity, 8), 0, Settings.dp(activity, 20));
+                card.addView(body);
+
+                LinearLayout buttons = new LinearLayout(activity);
+                buttons.setOrientation(LinearLayout.HORIZONTAL);
+                Button keepGoing = Settings.makeButton(activity, "Keep going", 0, Settings.ON_SURFACE, false);
+                keepGoing.setBackground(Settings.outlined(activity, Settings.OUTLINE_VARIANT));
+                keepGoing.setOnClickListener(v -> dialog.dismiss());
+                buttons.addView(keepGoing, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+                buttons.addView(new View(activity), new LinearLayout.LayoutParams(Settings.dp(activity, 8), 1));
+                Button pauseExit = Settings.makeButton(activity, "Pause & exit",
+                        Settings.PRIMARY, Settings.ON_PRIMARY, true);
+                pauseExit.setOnClickListener(v -> {
+                    dialog.dismiss();
+                    if (Timer.pause()) CacheCleaner.clearAndRestart(activity);
+                });
+                buttons.addView(pauseExit, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+                card.addView(buttons, new LinearLayout.LayoutParams(
+                        LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+
+                dialog.setContentView(frame);
+                dialog.setCanceledOnTouchOutside(true);
+                IntentionGate.wireOutsideDismiss(frame, card, dialog);
+                dialog.setOnDismissListener(d -> { if (warningDialog == dialog) warningDialog = null; });
+                Settings.styleWindow(dialog, 0, 0.6f);
+                warningDialog = dialog;
+                dialog.show();
+            } catch (Throwable t) {
+                android.util.Log.e("FocusGram", "SessionWarning dialog failed", t);
+            }
         }
 
         private static String unlockedNames() {
@@ -519,8 +586,23 @@ final class TimerPill {
         }
 
         private void pauseOrResume() {
-            boolean changed = Timer.RUNNING.equals(Timer.state()) ? Timer.pause() : Timer.start();
-            if (changed) CacheCleaner.clearAndRestart(activity);
+            if (Timer.RUNNING.equals(Timer.state())) {
+                if (Timer.pause()) CacheCleaner.clearAndRestart(activity);
+                else android.widget.Toast.makeText(activity, "Could not pause session",
+                        android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (open) toggle();
+            IntentionGate.checkOrProceed(
+                    activity,
+                    "Before resuming your unlock session.",
+                    Timer.remainingMs(),
+                    choice -> {
+                        if (Timer.startWithIntention(choice)) CacheCleaner.clearAndRestart(activity);
+                        else android.widget.Toast.makeText(activity, "Could not resume session",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                    }
+            );
         }
 
         private void confirmSkip() {

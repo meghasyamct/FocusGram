@@ -216,8 +216,11 @@ public final class Block {
         if (key == null) return null;
         // A new unit starts: whatever media it wraps is parsed right after this.
         MEDIA_IS_AD.get()[0] = false;
-        boolean drop = Config.isFeedBlocked()
-                || (Config.isAdsBlocked() && equalsAny(key, AD_FEED_UNITS))
+        // Do NOT gate on Config.isFeedBlocked() here: this parser is shared across
+        // the app (including regular posts opened from DMs, not only /feed/timeline/).
+        // Home feed blocking is enforced at the response layer (hidesResponse), matching
+        // the issue #180 fix for filterTrayEntry.
+        boolean drop = (Config.isAdsBlocked() && equalsAny(key, AD_FEED_UNITS))
                 || (Config.isSuggestedBlocked() && equalsAny(key, SUGGESTED_FEED_UNITS));
         // Debug builds only (see DebugBridge): shows every unit type the timeline
         // actually contains and whether it was dropped — the way to tell a patch

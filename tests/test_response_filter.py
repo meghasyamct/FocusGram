@@ -84,6 +84,17 @@ public class Harness {
         if (!"following".equals(LimitFeed.setFollowingHeader(ranked).get("pagination_source")))
             throw new AssertionError("visible following header");
         Config.block = true;
+        // Regression test: blocking the home feed must NOT drop regular posts parsed
+        // outside /feed/timeline/ (e.g. posts shared via DMs), while /feed/timeline/
+        // stays hidden at the response layer and inline ads/suggestions still drop.
+        if (!"media_or_ad".equals(Block.replaceFeedItemType("media_or_ad")))
+            throw new AssertionError("block_feed must not drop regular media_or_ad in shared parser");
+        if (!Block.hidesResponse(URI.create("https://i.instagram.com/api/v1/feed/timeline/")))
+            throw new AssertionError("timeline response must still be hidden when block_feed is true");
+        if (!"feurstagram_blocked".equals(Block.replaceFeedItemType("ad4ad")))
+            throw new AssertionError("inline ad unit must still be dropped");
+        if (!"feurstagram_blocked".equals(Block.replaceFeedItemType("clips_netego")))
+            throw new AssertionError("inline suggested unit must still be dropped");
         Object a = new Object(), b = new Object();
         Request req = new Request("https://i.instagram.com/api/v1/feed/timeline/");
         ResponseFilter.onResponse(a, new Response(200), req);

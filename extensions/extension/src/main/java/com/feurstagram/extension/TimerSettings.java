@@ -96,6 +96,29 @@ final class TimerSettings {
             rebuild.run();
         });
         Settings.sealGroup(context, refill);
+
+        // --- Pre-expiry warning ---
+        LinearLayout warn = Settings.addSection(context, column, "Warning before expiry");
+        int currentWarn = Timer.warningMinutes();
+        int[] warnOptions = {0, 1, 2, 5};
+        for (final int min : warnOptions) {
+            String label = min == 0 ? "Off" : min + (min == 1 ? " minute left" : " minutes left");
+            radioRow(context, warn, label, null, currentWarn == min, () -> {
+                Timer.setWarningMinutes(min);
+                rebuild.run();
+            });
+        }
+        Settings.sealGroup(context, warn);
+
+        // --- Pill dot style ---
+        LinearLayout style = Settings.addSection(context, column, "Timer pill");
+        switchRow(context, style, "Monochrome pill dot",
+                "Use neutral white/gray dots instead of green/amber.",
+                Config.isPillMonochromeDots(), on -> {
+                    Config.setPillMonochromeDots(on);
+                    return true;
+                });
+        Settings.sealGroup(context, style);
     }
 
     /** The current allowance and the session button. */
@@ -104,11 +127,13 @@ final class TimerSettings {
         String period = Timer.WEEK.equals(Timer.refill()) ? "This week" : "Today";
         String state = Timer.state();
         String status;
+        String activeChoice = Timer.activeIntention();
+        String intentionSuffix = activeChoice == null ? "" : " · " + IntentionPolicy.displayLabel(activeChoice);
         switch (state) {
-            case Timer.RUNNING: status = "Unlocked now"; break;
-            case Timer.PAUSED: status = "Paused"; break;
+            case Timer.RUNNING: status = "Unlocked now" + intentionSuffix; break;
+            case Timer.PAUSED: status = "Paused" + intentionSuffix; break;
             case Timer.SKIPPED: status = "Skipped until the next refill"; break;
-            default: status = "Not started"; break;
+            default: status = Timer.remainingMs() <= 0 ? "Used up until the next refill" : "Not started"; break;
         }
         Settings.makeRow(context, group, period + ": " + Timer.formatLong(Timer.remainingMs()) + " left of "
                 + Timer.formatLong(Timer.quotaMinutes() * 60_000L), status);
@@ -118,18 +143,37 @@ final class TimerSettings {
         Runnable onTap = null;
         if (Timer.RUNNING.equals(state)) {
             action = "Pause session";
-            onTap = () -> { if (Timer.pause()) CacheCleaner.clearAndRestart(context); };
+            onTap = () -> {
+                if (Timer.pause()) CacheCleaner.clearAndRestart(context);
+                else Toast.makeText(context, "Could not pause session", Toast.LENGTH_SHORT).show();
+            };
         } else if (Timer.PAUSED.equals(state) && Timer.remainingMs() > 0) {
             action = "Resume session";
-            onTap = () -> { if (Timer.start()) CacheCleaner.clearAndRestart(context); };
+            onTap = () -> IntentionGate.checkOrProceed(
+                    context,
+                    "Before resuming your unlock session.",
+                    Timer.remainingMs(),
+                    choice -> {
+                        if (Timer.startWithIntention(choice)) CacheCleaner.clearAndRestart(context);
+                        else Toast.makeText(context, "Could not resume session", Toast.LENGTH_SHORT).show();
+                    }
+            );
         } else if (Timer.IDLE.equals(state) && Timer.remainingMs() > 0) {
             action = "Start session now";
             onTap = () -> {
                 if (!Timer.hasPickedSurface()) {
                     Toast.makeText(context, "Pick at least one blocked surface to unlock", Toast.LENGTH_LONG).show();
-                } else if (Timer.start()) {
-                    CacheCleaner.clearAndRestart(context);
+                    return;
                 }
+                IntentionGate.checkOrProceed(
+                        context,
+                        "Before starting your unlock session.",
+                        Timer.remainingMs(),
+                        choice -> {
+                            if (Timer.startWithIntention(choice)) CacheCleaner.clearAndRestart(context);
+                            else Toast.makeText(context, "Could not start session", Toast.LENGTH_SHORT).show();
+                        }
+                );
             };
         }
         if (action != null) {

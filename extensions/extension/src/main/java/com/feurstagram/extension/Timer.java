@@ -147,58 +147,160 @@ public final class Timer {
         }
     }
 
-    /** Start or resume a session. The caller restarts the app. */
+    /** Active focus schedule blocking unlock right now, or null if unlocking is allowed. */
+    static ScheduleRule activeScheduleNow() {
+        Calendar now = Calendar.getInstance();
+        int dayMonZero = ScheduleRule.calendarDayToMondayZero(now.get(Calendar.DAY_OF_WEEK));
+        int minuteOfDay = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        return ScheduleRule.activeRule(Config.getSchedules(), dayMonZero, minuteOfDay);
+    }
+
+    static int warningMinutes() {
+        return SessionWarning.normalizeWarningMinutes(
+                Config.getInt(PrefsMigration.KEY_TIMER_WARN_MIN, SessionWarning.DEFAULT_WARNING_MIN));
+    }
+
+    static void setWarningMinutes(int minutes) {
+        Config.putInt(PrefsMigration.KEY_TIMER_WARN_MIN, SessionWarning.normalizeWarningMinutes(minutes));
+    }
+
+    static long currentSessionId() {
+        return Math.max(0L, Config.getLong(PrefsMigration.KEY_TIMER_SESSION_ID, 0L));
+    }
+
+    static long effectiveWarningThresholdMs() {
+        return SessionWarning.effectiveThresholdMs(quotaMinutes(), warningMinutes());
+    }
+
+    static boolean isInWarningWindow() {
+        return isRunning() && SessionWarning.isInWarningWindow(remainingMs(), effectiveWarningThresholdMs());
+    }
+
+    /** True at most once per (sessionId, thresholdMs); pause/resume preserves sessionId. */
+    static boolean shouldShowWarningNow() {
+        if (!isRunning()) return false;
+        return SessionWarning.shouldFire(
+                remainingMs(),
+                effectiveWarningThresholdMs(),
+                currentSessionId(),
+                Config.getLong(PrefsMigration.KEY_TIMER_WARNED_SESSION_ID, 0L),
+                Config.getLong(PrefsMigration.KEY_TIMER_WARNED_THRESHOLD_MS, 0L)
+        );
+    }
+
+    static boolean markWarningShown() {
+        android.content.SharedPreferences.Editor edit = Config.edit();
+        if (edit == null) return false;
+        edit.putLong(PrefsMigration.KEY_TIMER_WARNED_SESSION_ID, currentSessionId());
+        edit.putLong(PrefsMigration.KEY_TIMER_WARNED_THRESHOLD_MS, effectiveWarningThresholdMs());
+        return edit.commit();
+    }
+
+    /** Optional intention enum bound to the active session (e.g. ENTERTAINMENT). */
+    static String activeIntention() {
+        String raw = Config.getString(PrefsMigration.KEY_TIMER_INTENTION, null);
+        return IntentionPolicy.isValidChoice(raw) ? raw : null;
+    }
+
+    /** Start or resume a session synchronously before process restart. */
     static boolean start() {
+        return startWithIntention(null);
+    }
+
+    /**
+     * Start or resume a session with an optional intention choice.
+     * - {@code IDLE -> RUNNING}: allocates a new stable {@code timer_session_id} and resets warning flags.
+     * - {@code PAUSED -> RUNNING}: preserves {@code timer_session_id} and warning flags so resume never double-warns.
+     * Commits synchronously so {@code CacheCleaner.clearAndRestart()} cannot lose state.
+     */
+    static boolean startWithIntention(String intentionChoice) {
         String state = state();
         if (!isEnabled() || remainingMs() <= 0) return false;
         if (!IDLE.equals(state) && !PAUSED.equals(state)) return false;
-        Config.putLong("timer_since", System.currentTimeMillis());
-        Config.putString("timer_state", RUNNING);
-        return true;
+
+        android.content.SharedPreferences.Editor edit = Config.edit();
+        if (edit == null) return false;
+
+        boolean freshSession = IDLE.equals(state);
+        if (freshSession) {
+            long nextId = SessionWarning.nextSessionId(currentSessionId());
+            edit.putLong(PrefsMigration.KEY_TIMER_SESSION_ID, nextId);
+            edit.putLong(PrefsMigration.KEY_TIMER_WARNED_SESSION_ID, 0L);
+            edit.putLong(PrefsMigration.KEY_TIMER_WARNED_THRESHOLD_MS, 0L);
+        }
+        if (IntentionPolicy.isValidChoice(intentionChoice)) {
+            edit.putString(PrefsMigration.KEY_TIMER_INTENTION, intentionChoice);
+        } else if (freshSession) {
+            edit.remove(PrefsMigration.KEY_TIMER_INTENTION);
+        }
+        edit.putLong("timer_since", System.currentTimeMillis());
+        edit.putString("timer_state", RUNNING);
+        return edit.commit();
     }
 
-    /** Pause the running session, keeping what is left. The caller restarts the app. */
+    /** Pause the running session, keeping what is left and keeping sessionId intact. */
     static boolean pause() {
         if (!RUNNING.equals(state())) return false;
-        bank();
-        Config.putString("timer_state", PAUSED);
-        return true;
+        long used = computeBankedUsedMs();
+        android.content.SharedPreferences.Editor edit = Config.edit();
+        if (edit == null) return false;
+        edit.putLong("timer_used", used);
+        edit.putLong("timer_since", 0L);
+        edit.putString("timer_state", PAUSED);
+        return edit.commit();
     }
 
     /** End the session and give up what was left until the next refill. */
     static boolean skip() {
         String state = state();
         if (!RUNNING.equals(state) && !PAUSED.equals(state)) return false;
-        if (RUNNING.equals(state)) bank();
-        Config.putString("timer_state", SKIPPED);
-        return true;
+        android.content.SharedPreferences.Editor edit = Config.edit();
+        if (edit == null) return false;
+        if (RUNNING.equals(state)) {
+            edit.putLong("timer_used", computeBankedUsedMs());
+            edit.putLong("timer_since", 0L);
+        }
+        edit.putString("timer_state", SKIPPED);
+        edit.remove(PrefsMigration.KEY_TIMER_INTENTION);
+        return edit.commit();
     }
 
     /** The allowance ran out during a run. The caller restarts the app. */
     static boolean expireIfDone() {
         if (!RUNNING.equals(Config.getString("timer_state", IDLE)) || remainingMs() > 0) return false;
-        Config.putLong("timer_used", quotaMinutes() * 60_000L);
-        Config.putString("timer_state", IDLE);
-        return true;
+        android.content.SharedPreferences.Editor edit = Config.edit();
+        if (edit == null) return false;
+        edit.putLong("timer_used", quotaMinutes() * 60_000L);
+        edit.putLong("timer_since", 0L);
+        edit.putString("timer_state", IDLE);
+        edit.remove(PrefsMigration.KEY_TIMER_INTENTION);
+        return edit.commit();
     }
 
     /** Move the time spent in the current run into "used". */
-    private static void bank() {
+    private static long computeBankedUsedMs() {
         long used = Config.getLong("timer_used", 0L)
                 + Math.max(0L, System.currentTimeMillis() - Config.getLong("timer_since", 0L));
-        Config.putLong("timer_used", Math.min(used, quotaMinutes() * 60_000L));
-        Config.putLong("timer_since", 0L);
+        return Math.min(used, quotaMinutes() * 60_000L);
     }
 
-    /** A new day or week refills the allowance, once no session is running. */
-    private static void refreshPeriod() {
+    /**
+     * A new day or week refills the allowance, once no session is running.
+     * Returns {@code true} when already current, skipped because running, or
+     * refill commit succeeded; {@code false} when persistence failed.
+     */
+    static boolean refreshPeriod() {
         String current = periodId();
         String stored = Config.getString("timer_period", null);
-        if (current.equals(stored)) return;
-        if (RUNNING.equals(Config.getString("timer_state", IDLE))) return;
-        Config.putString("timer_period", current);
-        Config.putLong("timer_used", 0L);
-        Config.putString("timer_state", IDLE);
+        if (current.equals(stored)) return true;
+        if (RUNNING.equals(Config.getString("timer_state", IDLE))) return true;
+        android.content.SharedPreferences.Editor edit = Config.edit();
+        if (edit == null) return false;
+        edit.putString("timer_period", current);
+        edit.putLong("timer_used", 0L);
+        edit.putString("timer_state", IDLE);
+        edit.remove(PrefsMigration.KEY_TIMER_INTENTION);
+        return edit.commit();
     }
 
     private static String periodId() {

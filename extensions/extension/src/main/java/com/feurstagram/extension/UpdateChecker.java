@@ -74,11 +74,15 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class UpdateChecker implements Runnable {
 
-    private static final String REPO = "jean-voila/Feurstagram";
-    private static final String LATEST_API = "https://api.github.com/repos/" + REPO + "/releases/latest";
-    private static final String LATEST_PAGE = "https://github.com/" + REPO + "/releases/latest";
-    private static final String RELEASE_BY_TAG = "https://api.github.com/repos/" + REPO + "/releases/tags/";
-    private static final String USER_AGENT = "Feurstagram-UpdateCheck";
+    // Upstream auto-updater disabled in Focus gram V1 so the fork never overwrites
+    // itself with upstream FeurStagram releases. InstallPermissionPatch is excluded
+    // from V1 builds accordingly.
+    private static final boolean UPDATES_ENABLED = false;
+    private static final String REPO = "";
+    private static final String LATEST_API = "";
+    private static final String LATEST_PAGE = "";
+    private static final String RELEASE_BY_TAG = "";
+    private static final String USER_AGENT = "FocusGram";
 
     /** A dismissed release comes back as a reminder card every this many launches. */
     private static final int REMINDER_EVERY = 2;
@@ -114,7 +118,7 @@ public final class UpdateChecker implements Runnable {
 
     /** Install launch observation once, including returns to a still-running app. */
     public static void check(Context context) {
-        if (!(context instanceof Activity) || launchWatcherInstalled) return;
+        if (!UPDATES_ENABLED || !(context instanceof Activity) || launchWatcherInstalled) return;
         Activity activity = (Activity) context;
         launchWatcherInstalled = true;
         foregroundActivity = new WeakReference<>(activity);
@@ -176,6 +180,10 @@ public final class UpdateChecker implements Runnable {
      */
     public static void checkNow(Context context) {
         if (context == null) return;
+        if (!UPDATES_ENABLED) {
+            Toast.makeText(context, "In-app updates are disabled in Focus gram", Toast.LENGTH_SHORT).show();
+            return;
+        }
         Toast.makeText(context, "Checking for updates…", Toast.LENGTH_SHORT).show();
         new Thread(new UpdateChecker(context, true)).start();
     }
@@ -415,6 +423,7 @@ public final class UpdateChecker implements Runnable {
      * network call, and goes false by itself once that release is installed.
      */
     static boolean isUpdatePending() {
+        if (!UPDATES_ENABLED) return false;
         String latest = Config.getLatestKnownRelease();
         Context app = Config.getAppContext();
         if (latest == null || app == null) return false;
@@ -428,7 +437,7 @@ public final class UpdateChecker implements Runnable {
 
     /** Open the "Update available" page for the pending release, from the settings. */
     static void openPendingUpdate(Context context) {
-        if (context == null) return;
+        if (!UPDATES_ENABLED || context == null) return;
         new Thread(new UpdateChecker(context, true), "FeurStagram-update-open").start();
     }
 
@@ -477,7 +486,7 @@ public final class UpdateChecker implements Runnable {
      * about being nagged to update, not about being told what an update did.
      */
     public static void checkWhatsNew(final Context context) {
-        if (context == null || whatsNewChecked) return;
+        if (!UPDATES_ENABLED || context == null || whatsNewChecked) return;
         whatsNewChecked = true;
         final String installed = realInstalledVersion(context);
         if (installed == null) return;
@@ -518,6 +527,7 @@ public final class UpdateChecker implements Runnable {
 
     /** Development hook: show the latest release's notes on demand. */
     static void showLatestNotes(final Context context) {
+        if (!UPDATES_ENABLED || context == null) return;
         new Thread(() -> {
             try {
                 String json = fetch(LATEST_API);
